@@ -242,7 +242,8 @@ function processZpQueue() {
     const todo = [];
     v.forEach((r, i) => {
       const t = r[C['เวลาอนุมัติ'] - 1];
-      if (i && r[C['สถานะ'] - 1] === 'รอ' && t instanceof Date && t.getTime() <= cutoff)
+      const ms = t instanceof Date ? t.getTime() : Date.parse(String(t));
+      if (i && r[C['สถานะ'] - 1] === 'รอ' && ms && ms <= cutoff)
         todo.push({ row: i + 1, sn: String(r[C['SN'] - 1]), zp: String(r[C['รหัส ZP'] - 1]) });
     });
     if (todo.length) {
@@ -286,7 +287,7 @@ function mark(sh, items, status, msg, rec) {
 function writeSummary() {
   const v = book().getSheetByName(Q).getDataRange().getValues().slice(1);
   const tz = 'Asia/Bangkok', today = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
-  const isToday = d => d instanceof Date && Utilities.formatDate(d, tz, 'yyyy-MM-dd') === today;
+  const isToday = d => { if (!(d instanceof Date)) d = d ? new Date(Date.parse(String(d))) : null; return !!d && !isNaN(d) && Utilities.formatDate(d, tz, 'yyyy-MM-dd') === today; };
   const cnt = s => v.filter(r => r[C['สถานะ'] - 1] === s).length;
   const rows = [
     ['สรุป ณ', new Date()],
