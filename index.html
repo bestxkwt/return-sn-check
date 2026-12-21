@@ -101,6 +101,14 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 <div class="row"><button class="main" id="copyBtn">คัดลอกสรุปส่ง LINE</button><button id="clearBtn">เริ่มบิลใหม่</button></div>
 <div id="copyMsg" class="hint"></div>
 </section>
+<section id="apvSec" hidden>
+<h2><span class="n">5</span>อนุมัติคืน (หัวหน้า)</h2>
+<div id="apvList"></div>
+<div class="row"><input type="text" id="apvBy" placeholder="ชื่อผู้อนุมัติ" autocomplete="off"></div>
+<div class="row"><input type="password" id="supPin" inputmode="numeric" placeholder="PIN หัวหน้า" autocomplete="off"><button class="main" id="apvBtn" style="flex:0 0 auto">อนุมัติคืน</button></div>
+<p class="hint">กดแล้วระบบทำบิลคืนใน stock ขาวทันที (เงินเชื่อ · ใส่ SN กลับ) ส่วน stock ZP เข้าคิวทำตอน 18:00 ของรายการที่อนุมัติมาแล้ว 3 ชม.ขึ้นไป</p>
+<div id="apvMsg"></div>
+</section>
 </main>
 <div id="live" hidden>
 <video id="vid" playsinline muted></video>
@@ -146,7 +154,7 @@ function match(k,items){
 }
 const API='https://script.google.com/macros/s/AKfycbxRp76UfYicBMZCXQSDbso6vc8dqETBccb44qobmLIkToucow-zSovMkYRXGtJKpg/exec';
 function getBill(){
-  if(S.api&&S.api.items)return{no:S.api.no,cust:S.api.cust,count:S.api.count,items:S.api.items.map(x=>({sn:x.sn,name:x.name,k:norm(x.sn)}))};
+  if(S.api&&S.api.items)return{no:S.api.no,cust:S.api.cust,count:S.api.count,items:S.api.items.map(x=>({sn:x.sn,name:x.name,price:x.price,returned:x.returned||'',k:norm(x.sn)}))};
   return parseBill(S.bill);
 }
 async function loadBill(){
@@ -167,8 +175,9 @@ function render(){
   const hasBill=B.items.length||B.no;
   if(hasBill){
     const done=B.items.filter(x=>S.scans.some(s=>s.k===x.k)).length;
-    $('billInfo').innerHTML=`<div class="bill"><b>บิล ${esc(B.no||'?')}</b> · ${esc(B.cust||'')}<br>สแกนแล้ว <b>${done}</b> / ${B.items.length} ชิ้นในบิล${B.count!=null&&B.count!==B.items.length?` <span style="color:var(--bad);font-weight:600">(บิลมี ${B.count} ชิ้น บางชิ้นไม่มี SN)</span>`:''}${C.length?` · สาขาแจ้งมา ${C.length} ชิ้น`:''}</div><ul class="bl" style="margin-top:8px">${B.items.map(x=>{const ok=S.scans.some(s=>s.k===x.k);return `<li class="${ok?'ok':''}"><span class="ic">${ok?'✓':'○'}</span><span><span class="sn">${esc(x.sn)}</span><br><span class="nm">${esc(x.name)}</span></span></li>`}).join('')}</ul>`;
+    $('billInfo').innerHTML=`<div class="bill"><b>บิล ${esc(B.no||'?')}</b> · ${esc(B.cust||'')}<br>สแกนแล้ว <b>${done}</b> / ${B.items.length} ชิ้นในบิล${B.count!=null&&B.count!==B.items.length?` <span style="color:var(--bad);font-weight:600">(บิลมี ${B.count} ชิ้น บางชิ้นไม่มี SN)</span>`:''}${C.length?` · สาขาแจ้งมา ${C.length} ชิ้น`:''}</div><ul class="bl" style="margin-top:8px">${B.items.map(x=>{const ok=S.scans.some(s=>s.k===x.k);return `<li class="${ok?'ok':''}"><span class="ic">${ok?'✓':'○'}</span><span><span class="sn">${esc(x.sn)}</span>${x.returned?` <b style="color:var(--warn)">คืนแล้ว ${esc(x.returned)}</b>`:''}<br><span class="nm">${esc(x.name)}${x.price?' · ฿'+Number(x.price).toLocaleString():''}</span></span></li>`}).join('')}</ul>`;
   }else $('billInfo').innerHTML='';
+  renderApv(B);
   if(!S.scans.length){$('result').innerHTML='<p class="hint">ยังไม่มีการสแกน</p>';return}
   const R=S.scans.map(s=>({...s,...match(s.k,B.items)}));
   const n=st=>R.filter(r=>r.st===st).length;
@@ -181,6 +190,32 @@ function render(){
   if(miss.length)h+=`<h2 style="margin-top:14px;color:var(--warn)">สาขาแจ้งมาแต่ยังไม่ได้สแกน (${miss.length})</h2><ul class="plain">${miss.map(c=>`<li><span class="sn">${esc(c.sn)}</span><span class="nm">${B.items.some(x=>x.k===c.k)?'อยู่ในบิล':'ไม่อยู่ในบิล'}</span></li>`).join('')}</ul>`;
   const rest=B.items.filter(x=>!R.some(r=>r.it===x));
   $('result').innerHTML=h;
+}
+let apvArm=0;
+function apvItems(B){return S.api?B.items.filter(x=>!x.returned&&S.scans.some(s=>s.k===x.k)):[]}
+function renderApv(B){
+  const it=apvItems(B);$('apvSec').hidden=!S.api;
+  if(!S.api)return;
+  const tot=it.reduce((a,x)=>a+(+x.price||0),0);
+  $('apvList').innerHTML=it.length?`<p>จะคืน <b>${it.length}</b> บาน · รวม <b>฿${tot.toLocaleString()}</b> · ลูกค้า ${esc(S.api.cust||'')}</p><ul class="plain">${it.map(x=>`<li><span class="sn">${esc(x.sn)}</span><span class="nm">${esc(x.name)} · ฿${Number(x.price||0).toLocaleString()}</span></li>`).join('')}</ul>`:'<p class="hint">ไม่มีชิ้นที่รอคืน (สแกนให้ตรงบิลก่อน · ชิ้นที่คืนแล้วไม่นับซ้ำ)</p>';
+  $('apvBtn').disabled=!it.length;
+  $('apvBtn').textContent=apvArm&&Date.now()-apvArm<8000?`ยืนยันคืน ${it.length} บาน`:'อนุมัติคืน';
+}
+async function approve(){
+  const B=getBill(),it=apvItems(B);if(!it.length)return;
+  if(!apvArm||Date.now()-apvArm>8000){apvArm=Date.now();renderApv(B);$('apvMsg').innerHTML='<p class="hint">กดอีกครั้งเพื่อยืนยัน (ภายใน 8 วินาที)</p>';return}
+  apvArm=0;
+  const sup=$('supPin').value.trim();if(!sup){$('apvMsg').innerHTML='<p class="hint" style="color:var(--bad)">กรอก PIN หัวหน้า</p>';renderApv(B);return}
+  let pin='';try{pin=localStorage.getItem('snchk_pin')||''}catch(e){}
+  const by=$('apvBy').value.trim();try{localStorage.setItem('snchk_by',by)}catch(e){}
+  $('apvBtn').disabled=true;$('apvMsg').innerHTML='<p class="hint">กำลังทำบิลคืนใน stock ขาว… (ประมาณ 10–40 วินาที อย่าปิดหน้า)</p>';
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'approve',pin,sup,by,bill:S.api.no,sns:it.map(x=>x.sn)})});const d=await r.json();
+    if(!d.ok){$('apvMsg').innerHTML='<p class="hint" style="color:var(--bad);font-weight:600">ไม่สำเร็จ: '+esc(d.error||'')+'</p>';renderApv(B);return}
+    $('supPin').value='';
+    it.forEach(x=>{const a=S.api.items.find(y=>y.sn===x.sn);if(a)a.returned=d.returnNo});save();render();
+    $('apvMsg').innerHTML=`<div class="bill" style="background:var(--okbg)"><b>คืนสำเร็จ บิลคืน ${esc(d.returnNo)}</b><br>${d.count} บาน · ฿${Math.abs(d.total).toLocaleString()} · เงินเชื่อ<br>stock ZP: เข้าคิว ทำตอน 18:00</div>`;
+  }catch(e){$('apvMsg').innerHTML='<p class="hint" style="color:var(--bad);font-weight:600">เชื่อมต่อไม่ได้ ('+esc(e.message||e)+') ห้ามกดซ้ำ ให้ดึงบิลใหม่ก่อนเพื่อเช็คว่าคืนไปแล้วหรือยัง</p>'}
 }
 function addScan(raw,src){
   raw=String(raw).trim();const k=norm(raw);if(!k)return false;
@@ -219,6 +254,8 @@ $('manual').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault(
 $('addBtn').addEventListener('click',addManual);
 $('billTxt').addEventListener('input',e=>{S.bill=e.target.value;if(S.bill.trim())S.api=null;save();render()});
 $('billForm').addEventListener('submit',e=>{e.preventDefault();loadBill()});
+$('apvBtn').addEventListener('click',approve);
+try{$('apvBy').value=localStorage.getItem('snchk_by')||''}catch(e){}
 try{if(localStorage.getItem('snchk_pin'))$('pinRow').hidden=true}catch(e){}
 if(!API||API.startsWith('__')){$('billForm').hidden=true;$('pinRow').hidden=true;$('pasteBox').open=true}
 $('lineTxt').addEventListener('input',e=>{S.line=e.target.value;save();render()});
