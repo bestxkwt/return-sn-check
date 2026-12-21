@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ตรวจ SN ของคืน</title>
 <meta name="claude:search" content="หน้าตรวจเลข SN ของที่สาขาส่งคืน เทียบกับใบเสร็จบิลขายเดิม วางข้อความใบเสร็จ แล้วถ่ายรูป QR, DataMatrix หรือ barcode บนของคืน ระบบบอกว่าแต่ละชิ้นอยู่ในบิลหรือไม่ พร้อมปุ่มคัดลอกสรุปผล คล้ายเครื่องสแกนเช็คสต็อก">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0b4f8a">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
@@ -39,6 +43,7 @@ li .sn{font-weight:700;font-size:17px;overflow-wrap:anywhere}
 li .nm{font-size:14px;opacity:.9}
 li .ic{font-size:22px;font-weight:700;width:26px;text-align:center}
 li button{min-height:40px;padding:0 12px;font-size:14px}
+.bl li{background:var(--card);grid-template-columns:auto minmax(0,1fr)}.bl li.ok{background:var(--okbg)}.bl .ic{color:var(--mute)}.bl li.ok .ic{color:var(--ok)}
 .plain li{background:var(--card);grid-template-columns:minmax(0,1fr) auto}
 #busy{color:var(--blue);font-weight:600;min-height:1.5em;margin-top:8px}
 details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
@@ -59,8 +64,11 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 <header><h1>ตรวจ SN ของคืน</h1><p>เช็คก่อนรับคืนใน POS ว่าของที่สาขาส่งมา SN ตรงกับบิลขายเดิม</p></header>
 <main>
 <section>
-<h2><span class="n">1</span>วางข้อความใบเสร็จบิลขายเดิม</h2>
-<textarea id="billTxt" placeholder="เปิดใบเสร็จใน stock ขาว → กดค้างเลือกทั้งหมด → คัดลอก → วางที่นี่"></textarea>
+<h2><span class="n">1</span>เลขบิลขายเดิม</h2>
+<form id="billForm" class="row"><input type="text" id="billNo" placeholder="เช่น S254" autocomplete="off" autocapitalize="characters"><button class="main" id="loadBtn" style="flex:0 0 auto">ดึงบิล</button></form>
+<div class="row" id="pinRow"><input type="text" id="pin" inputmode="numeric" placeholder="PIN ร้าน (กรอกครั้งแรกครั้งเดียว)" autocomplete="off"></div>
+<details id="pasteBox"><summary>ดึงบิลไม่ได้? วางข้อความใบเสร็จเอง</summary>
+<textarea id="billTxt" placeholder="เปิดใบเสร็จใน stock ขาว → เลือกทั้งหมด → คัดลอก → วางที่นี่"></textarea></details>
 <div id="billInfo"></div>
 </section>
 <section>
@@ -88,7 +96,7 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 <div class="row"><input type="text" id="manual" placeholder="หรือพิมพ์ SN แล้วกด Enter" autocomplete="off" autocapitalize="characters"><button id="addBtn" style="flex:0 0 auto">เพิ่ม</button></div>
 </section>
 <section>
-<h2><span class="n">4</span>ผลตรวจ</h2>
+<h2><span class="n">4</span>ผลสแกน</h2>
 <div id="result"><p class="hint">ยังไม่มีการสแกน</p></div>
 <div class="row"><button class="main" id="copyBtn">คัดลอกสรุปส่ง LINE</button><button id="clearBtn">เริ่มบิลใหม่</button></div>
 <div id="copyMsg" class="hint"></div>
@@ -136,9 +144,31 @@ function match(k,items){
   if(near)return{st:'warn',it:near};
   return{st:'bad'};
 }
+const API='https://script.google.com/macros/s/AKfycbxRp76UfYicBMZCXQSDbso6vc8dqETBccb44qobmLIkToucow-zSovMkYRXGtJKpg/exec';
+function getBill(){
+  if(S.api&&S.api.items)return{no:S.api.no,cust:S.api.cust,count:S.api.count,items:S.api.items.map(x=>({sn:x.sn,name:x.name,k:norm(x.sn)}))};
+  return parseBill(S.bill);
+}
+async function loadBill(){
+  const no=$('billNo').value.trim();if(!no)return;
+  let pin=$('pin').value.trim();try{if(!pin)pin=localStorage.getItem('snchk_pin')||''}catch(e){}
+  if(!pin){$('billInfo').innerHTML='<p class="hint" style="color:var(--bad)">กรอก PIN ร้านก่อน</p>';$('pinRow').hidden=false;$('pin').focus();return}
+  $('billInfo').innerHTML='<p class="hint">กำลังดึงบิล '+esc(no)+'…</p>';
+  try{
+    const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({bill:no,pin})});const d=await r.json();
+    if(!d.ok){$('billInfo').innerHTML='<p class="hint" style="color:var(--bad)">'+esc(d.error||'ดึงบิลไม่ได้')+'</p>';if(/PIN/.test(d.error||'')){try{localStorage.removeItem('snchk_pin')}catch(e){}$('pinRow').hidden=false}return}
+    try{localStorage.setItem('snchk_pin',pin)}catch(e){}$('pinRow').hidden=true;$('pin').value='';
+    if(S.api&&S.api.no!==d.no)S.scans=[];
+    S.api=d;S.bill='';$('billTxt').value='';save();render();
+  }catch(e){$('billInfo').innerHTML='<p class="hint" style="color:var(--bad)">ดึงบิลไม่ได้ ('+esc(e.message||e)+') ลองวางข้อความใบเสร็จเองด้านล่าง</p>';$('pasteBox').open=true}
+}
 function render(){
-  const B=parseBill(S.bill),C=parseLine(S.line);
-  $('billInfo').innerHTML=S.bill.trim()?`<div class="bill"><b>บิล ${esc(B.no||'?')}</b> · ${esc(B.cust||'ไม่พบชื่อลูกค้า')}<br>พบ SN ในบิล ${B.items.length} ชิ้น${B.count!=null&&B.count!==B.items.length?` <span style="color:var(--bad);font-weight:600">(บิลมี ${B.count} ชิ้น · บางชิ้นอาจไม่มี SN หรืออ่านไม่ได้)</span>`:''}${C.length?`<br>สาขาแจ้งมา ${C.length} ชิ้น`:''}</div>`:'';
+  const B=getBill(),C=parseLine(S.line);
+  const hasBill=B.items.length||B.no;
+  if(hasBill){
+    const done=B.items.filter(x=>S.scans.some(s=>s.k===x.k)).length;
+    $('billInfo').innerHTML=`<div class="bill"><b>บิล ${esc(B.no||'?')}</b> · ${esc(B.cust||'')}<br>สแกนแล้ว <b>${done}</b> / ${B.items.length} ชิ้นในบิล${B.count!=null&&B.count!==B.items.length?` <span style="color:var(--bad);font-weight:600">(บิลมี ${B.count} ชิ้น บางชิ้นไม่มี SN)</span>`:''}${C.length?` · สาขาแจ้งมา ${C.length} ชิ้น`:''}</div><ul class="bl" style="margin-top:8px">${B.items.map(x=>{const ok=S.scans.some(s=>s.k===x.k);return `<li class="${ok?'ok':''}"><span class="ic">${ok?'✓':'○'}</span><span><span class="sn">${esc(x.sn)}</span><br><span class="nm">${esc(x.name)}</span></span></li>`}).join('')}</ul>`;
+  }else $('billInfo').innerHTML='';
   if(!S.scans.length){$('result').innerHTML='<p class="hint">ยังไม่มีการสแกน</p>';return}
   const R=S.scans.map(s=>({...s,...match(s.k,B.items)}));
   const n=st=>R.filter(r=>r.st===st).length;
@@ -150,7 +180,6 @@ function render(){
   const miss=C.filter(c=>!sk.has(c.k)&&!S.scans.some(s=>s.k.includes(c.k)||c.k.includes(s.k)));
   if(miss.length)h+=`<h2 style="margin-top:14px;color:var(--warn)">สาขาแจ้งมาแต่ยังไม่ได้สแกน (${miss.length})</h2><ul class="plain">${miss.map(c=>`<li><span class="sn">${esc(c.sn)}</span><span class="nm">${B.items.some(x=>x.k===c.k)?'อยู่ในบิล':'ไม่อยู่ในบิล'}</span></li>`).join('')}</ul>`;
   const rest=B.items.filter(x=>!R.some(r=>r.it===x));
-  if(rest.length)h+=`<details><summary>รายการในบิลที่ไม่ได้ส่งคืน (${rest.length})</summary><ul class="plain">${rest.map(x=>`<li><span class="sn">${esc(x.sn)}</span><span class="nm">${esc(x.name)}</span></li>`).join('')}</ul></details>`;
   $('result').innerHTML=h;
 }
 function addScan(raw,src){
@@ -188,12 +217,15 @@ for(const id of['cam','pick'])$(id).addEventListener('change',e=>{if(e.target.fi
 function addManual(){const v=$('manual').value;if(!v.trim())return;const a=addScan(v,'พิมพ์');$('busy').textContent=a==='dup'?'SN นี้สแกนไปแล้ว':'';$('manual').value='';$('manual').focus()}
 $('manual').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addManual()}});
 $('addBtn').addEventListener('click',addManual);
-$('billTxt').addEventListener('input',e=>{S.bill=e.target.value;save();render()});
+$('billTxt').addEventListener('input',e=>{S.bill=e.target.value;if(S.bill.trim())S.api=null;save();render()});
+$('billForm').addEventListener('submit',e=>{e.preventDefault();loadBill()});
+try{if(localStorage.getItem('snchk_pin'))$('pinRow').hidden=true}catch(e){}
+if(!API||API.startsWith('__')){$('billForm').hidden=true;$('pinRow').hidden=true;$('pasteBox').open=true}
 $('lineTxt').addEventListener('input',e=>{S.line=e.target.value;save();render()});
 $('result').addEventListener('click',e=>{const d=e.target.closest('[data-del]');if(d){S.scans.splice(+d.dataset.del,1);save();render()}});
-$('clearBtn').addEventListener('click',()=>{if($('clearBtn').dataset.c){S={bill:'',line:'',scans:[]};$('billTxt').value='';$('lineTxt').value='';delete $('clearBtn').dataset.c;$('clearBtn').textContent='เริ่มบิลใหม่';$('busy').textContent='';save();render()}else{$('clearBtn').dataset.c=1;$('clearBtn').textContent='กดอีกครั้งเพื่อล้าง'}});
+$('clearBtn').addEventListener('click',()=>{if($('clearBtn').dataset.c){S={bill:'',line:'',scans:[],api:null};$('billTxt').value='';$('billNo').value='';$('lineTxt').value='';delete $('clearBtn').dataset.c;$('clearBtn').textContent='เริ่มบิลใหม่';$('busy').textContent='';save();render()}else{$('clearBtn').dataset.c=1;$('clearBtn').textContent='กดอีกครั้งเพื่อล้าง'}});
 $('copyBtn').addEventListener('click',async()=>{
-  const B=parseBill(S.bill),C=parseLine(S.line);
+  const B=getBill(),C=parseLine(S.line);
   const R=S.scans.map(s=>({...s,...match(s.k,B.items)}));
   const mk={ok:'✅',bad:'❌',warn:'⚠️'};
   let t=`ตรวจของคืน บิล ${B.no||'?'}${B.cust?' ('+B.cust+')':''}\nสแกน ${R.length} ชิ้น: ตรง ${R.filter(r=>r.st==='ok').length} / ไม่อยู่ในบิล ${R.filter(r=>r.st==='bad').length}${R.some(r=>r.st==='warn')?' / ใกล้เคียง '+R.filter(r=>r.st==='warn').length:''}\n`;
@@ -206,7 +238,7 @@ $('copyBtn').addEventListener('click',async()=>{
 // --- กล้องสด ---
 let stream=null,running=false,last={},ac=null;
 function beep(ok){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=ok?1400:300;g.gain.value=.15;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+(ok?.12:.4))}catch(e){}try{navigator.vibrate&&navigator.vibrate(ok?60:[150,80,150])}catch(e){}}
-function liveCount(){const B=parseBill(S.bill);const ok=S.scans.filter(s=>match(s.k,B.items).st==='ok').length;$('liveCnt').textContent=`สแกนแล้ว ${S.scans.length} · ตรง ${ok}`}
+function liveCount(){const B=getBill();const ok=S.scans.filter(s=>match(s.k,B.items).st==='ok').length;$('liveCnt').textContent=`สแกนแล้ว ${S.scans.length} · ตรง ${ok}`}
 async function openLive(){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume&&ac.resume()}catch(e){}
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
@@ -225,7 +257,7 @@ async function loop(){
       try{const r=await Z.readBarcodes(x.getImageData(0,0,cw,ch),{tryHarder:true,maxNumberOfSymbols:5,formats:[]});
         const now=Date.now();
         for(const b of r){if(b.isValid===false||!b.text)continue;const k=norm(b.text);if(last[k]&&now-last[k]<2500)continue;last[k]=now;
-          const a=addScan(b.text,b.format);const B=parseBill(S.bill);const m=match(k,B.items);const el=$('liveMsg');
+          const a=addScan(b.text,b.format);const B=getBill();const m=match(k,B.items);const el=$('liveMsg');
           if(a==='dup'){el.className=m.st;el.textContent='(สแกนแล้ว) '+b.text+' · '+(m.it?m.it.name:'ไม่อยู่ในบิลนี้')}
           else{el.className=m.st;el.textContent=(m.st==='ok'?'✓ ':m.st==='bad'?'✕ ':'! ')+b.text+' · '+(m.it?m.it.name:'ไม่อยู่ในบิลนี้');beep(m.st==='ok')}
           liveCount()}
@@ -252,7 +284,7 @@ function importText(t){
 }
 $('impBtn').addEventListener('click',()=>{importText($('impTxt').value);$('impTxt').value=''});
 $('impFile').addEventListener('change',async e=>{const f=e.target.files[0];if(f)importText(await f.text());e.target.value=''});
-function start(d){if(d&&d.scans){S={bill:d.bill||'',line:d.line||'',scans:d.scans||[]};$('billTxt').value=S.bill;$('lineTxt').value=S.line}render()}
+function start(d){if(d&&d.scans){S={bill:d.bill||'',line:d.line||'',scans:d.scans||[],api:d.api||null};if(S.api)$('billNo').value=S.api.no||'';$('billTxt').value=S.bill;$('lineTxt').value=S.line}render()}
 let saved={};try{saved=JSON.parse(localStorage.getItem('snchk')||'{}')}catch(e){}
 window.claude?.hot?.ready?window.claude.hot.ready(d=>start(d&&d.scans?d:saved)):start(window.claude?.hot?.data??saved);
 window._test={parseBill,parseLine,match,addScan,S:()=>S};
