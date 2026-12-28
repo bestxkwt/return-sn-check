@@ -270,19 +270,47 @@ function processZpQueue() {
         if (seg.sns.length !== rec.qty) return mark(sh, g.items, 'ต้องทำมือ', 'SN ในหมายเหตุ (' + seg.sns.length + ') ไม่เท่าจำนวนแถว (' + rec.qty + ')', rec);
         try { zpCancel(z, rec); } catch (e) { return mark(sh, g.items, 'ต้องทำมือ', 'ยกเลิกไม่สำเร็จ: ' + e.message, rec); }
         if (!remain.length) return mark(sh, g.items, 'เสร็จ', 'ยกเลิกทั้งแถว ' + rec.qty + ' บาน', rec);
-        const note = 'ลูกค้าคืน ' + ret.length + ' จาก ' + rec.qty + ' บาน (' + seg.prefix + ': ' + ret.join(',') + ') จึงยกเลิกรายการ ' + rec.dateTh +
-          ' แล้วขายใหม่ ' + remain.length + ' บาน SN ' + seg.prefix + ': ' + remain.join(',');
-        try { zpSell(z, rec.sku, remain.length, note); mark(sh, g.items, 'เสร็จ', 'ยกเลิก ' + rec.qty + ' + ขายใหม่ ' + remain.length + ' บาน', rec); }
-        catch (e) { mark(sh, g.items, 'ต้องทำมือ', 'ยกเลิกแล้ว แต่ขายใหม่ ' + remain.length + ' บานไม่สำเร็จ: ' + e.message + ' | หมายเหตุที่ต้องใช้: ' + note, rec); }
+        // กฎเบส 28/12/2026: ขายในเว็บ ZP แยก 1 แถวต่อ 1 บาน จะได้คืนทีละบานได้
+        const head = 'ลูกค้าคืน ' + ret.length + ' จาก ' + rec.qty + ' บาน (' + seg.prefix + ': ' + ret.join(',') + ') จึงยกเลิกรายการ ' + rec.dateTh + ' แล้วขายใหม่ 1 บาน SN ' + seg.prefix + ': ';
+        const left = remain.slice();
+        try {
+          while (left.length) { zpSell(z, rec.sku, 1, head + left[0]); left.shift(); }
+          const now = zpRecords(z).filter(x => x.sku === rec.sku);
+          const bad = remain.filter(sn => { const h = now.filter(x => x.segs.some(s => s.sns.indexOf(sn) > -1)); return h.length !== 1 || h[0].qty !== 1; });
+          if (bad.length) return mark(sh, g.items, 'ต้องทำมือ', 'ขายใหม่แล้ว แต่ตรวจแถวไม่ตรง ห้ามขายซ้ำ: ' + bad.join(', '), rec);
+          mark(sh, g.items, 'เสร็จ', 'ยกเลิก ' + rec.qty + ' + ขายใหม่ ' + remain.length + ' บาน แยกแถวละ 1 บาน', rec);
+        } catch (e) {
+          mark(sh, g.items, 'ต้องทำมือ', 'ยกเลิกแล้ว แต่ยังขายใหม่ไม่ครบ เหลือ SN ' + left.join(', ') + ' (เช็คในเว็บก่อนขายซ้ำ): ' + e.message + ' | หมายเหตุที่ต้องใช้: ' + head + 'SN', rec);
+        }
       });
     }
     writeSummary();
+    if (MANUAL.length) lineAlert('คืนของ ZP: มี ' + MANUAL.length + ' บานที่ต้องทำมือ\n' + MANUAL.join('\n') + '\n\nดูต่อในชีต "' + Q + '"');
+  } catch (e) {
+    lineAlert('คิวคืน ZP รอบนี้ทำไม่สำเร็จ: ' + e.message + (MANUAL.length ? '\nต้องทำมือ: ' + MANUAL.join('\n') : ''));
+    throw e;
   } finally { lock.releaseLock(); }
 }
+
+// แจ้งเตือนเข้า LINE ผ่าน OA "ASM Alert" · Script properties: LINE_ALERT_TOKEN, LINE_ALERT_TO (ยังไม่ใส่ = ไม่ส่ง)
+// ส่งไม่ได้ต้องไม่ทำให้คิวล้ม
+const MANUAL = [];
+function lineAlert(text) {
+  const token = props().getProperty('LINE_ALERT_TOKEN'), to = props().getProperty('LINE_ALERT_TO');
+  if (!token || !to) return false;
+  try {
+    const r = UrlFetchApp.fetch('https://api.line.me/v2/bot/message/push', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + token.trim() }, payload: JSON.stringify({ to: to.trim(), messages: [{ type: 'text', text: String(text).slice(0, 4500) }] }) });
+    if (r.getResponseCode() !== 200) Logger.log('ส่ง LINE ไม่สำเร็จ ' + r.getResponseCode());
+    return r.getResponseCode() === 200;
+  } catch (e) { Logger.log('ส่ง LINE ไม่สำเร็จ'); return false; }
+}
+function testLineAlert() { Logger.log(lineAlert('ทดสอบแจ้งเตือนจากระบบคืนของ ZP') ? 'ส่งแล้ว' : 'ยังส่งไม่ได้'); }
 
 function mark(sh, items, status, msg, rec) {
   const now = new Date();
   items.forEach(t => {
+    if (status === 'ต้องทำมือ') MANUAL.push('• SN ' + t.sn + ': ' + msg);
     sh.getRange(t.row, C['สถานะ']).setValue(status);
     if (rec) sh.getRange(t.row, C['ZP รายการเดิม']).setValue(rec.date + ' ' + rec.sku + ' x' + rec.qty + ' (#' + rec.id + ')');
     sh.getRange(t.row, C['ZP ผล']).setValue(msg);
@@ -359,7 +387,8 @@ function zpRecords(z) {
     const td = tr.match(/<td[^>]*>[\s\S]*?<\/td>/gi) || [];
     const lines = strip(td[0] || '').split('\n').map(s => s.trim()).filter(Boolean);
     const rec = { id: id, date: lines[0] || '', sku: lines[1] || '', note: lines.slice(2).join(' '), qty: +strip(td[1] || '').replace(/[^\d]/g, '') };
-    rec.segs = rec.note.split('|').map(s => s.trim()).filter(s => /^[^:]{1,20}:\s*\S/.test(s)).map(s => {
+    rec.segs = rec.note.split('SN ').pop().split('|')   // SN อยู่หลังคำว่า SN ตัวท้ายเสมอ
+      .map(s => s.trim()).filter(s => /^[^:]{1,20}:\s*\S/.test(s)).map(s => {
       const i = s.indexOf(':');
       return { prefix: s.slice(0, i).trim(), sns: s.slice(i + 1).split(/[,\s]+/).filter(Boolean) };
     });
