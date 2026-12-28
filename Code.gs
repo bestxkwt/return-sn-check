@@ -62,10 +62,14 @@ function approve(p) {
     const lines = sns.map(s => bySn[s]);
     const noPrice = lines.filter(it => !(it.price > 0));
     if (noPrice.length) return { ok: false, error: 'อ่านราคาขายไม่ได้: ' + noPrice.map(i => i.sn).join(', ') };
+    // เช็คชีตคิวก่อนออกบิล: ถ้าเปิดไม่ได้ให้หยุดตรงนี้ ไม่งั้นบิลคืนออกแล้วแต่หน้าเว็บขึ้นผิดพลาด คนจะกดซ้ำ
+    if (!book().getSheetByName(Q)) return { ok: false, error: 'ชีตคิวคืน ZP ยังไม่พร้อม ยังไม่ได้สร้างบิล แจ้งเบส' };
     const custId = findCustomer(b.cust);
     const ret = posReturn(b, lines, custId);
-    queueZp(b, lines, ret.no, p.by || '');
-    return { ok: true, returnNo: ret.no, returnId: ret.id, total: ret.total, count: lines.length };
+    // บิลคืนออกแล้ว: ถ้าลงคิวไม่ได้ต้องบอกว่าคืนสำเร็จพร้อมคำเตือน ห้ามตอบว่าผิดพลาด
+    let warn = '';
+    try { queueZp(b, lines, ret.no, p.by || ''); } catch (e) { warn = 'บิลคืนออกแล้ว แต่ลงคิว ZP ไม่ได้ แจ้งเบส ห้ามกดซ้ำ (' + e.message + ')'; }
+    return { ok: true, warn: warn, returnNo: ret.no, returnId: ret.id, total: ret.total, count: lines.length };
   } finally {
     lock.releaseLock();
   }
@@ -113,7 +117,7 @@ function posReturn(b, lines, custId) {
   pos('post', '/sales/set_comment', { comment: 'คืนจาก ' + b.no + ' · SN ' + lines.map(i => i.sn).join(', ') }, true);
   const tender = ((cart.match(/<input[^>]*name="amount_tendered"[^>]*>/) || [''])[0].match(/value="(-?[\d.,]+)"/) || [])[1] || String(-total);
   pos('post', '/sales/add_payment', { payment_type: PAY_TYPE, amount_tendered: tender.replace(/,/g, '') }, true);
-  const done = pos('post', '/sales/start_cc_processing?provider=mercury', {}, false, true);
+  const done = pos('post', '/sales/complete', {}, false, true); // start_cc_processing ไม่จบบิล (28/12/2026)
   const m = done.url.match(/receipt\/(\d+)/) || done.html.match(/เลขที่\s*:?\s*(?:<[^>]+>\s*)*[sS]\s*(\d+)/);
   if (!m) throw new Error('กดจบบิลคืนแล้วแต่อ่านเลขบิลไม่ได้ ตรวจใน POS ก่อนกดซ้ำ');
   const id = m[1];
@@ -212,9 +216,10 @@ function parse(html, id) {
 }
 
 // ---------- Google Sheet ----------
-function book() { return SpreadsheetApp.openById(props().getProperty('SHEET_ID')); }
+// เลขชีตเก็บสำรองไว้ในโค้ด: เคยหายจาก Script properties ทำให้คิวล้มทุกวัน 21-27/12/2026
+const SHEET_FALLBACK = '1_BfTp6LnBFrQhBpPzC1eNccRlNCxvQPwtIMF7x1aJ6g';
+function book() { return SpreadsheetApp.openById(props().getProperty('SHEET_ID') || SHEET_FALLBACK); }
 function returnedSNs(billNo) {
-  if (!props().getProperty('SHEET_ID')) return {};
   const o = {};
   book().getSheetByName(Q).getDataRange().getValues().slice(1).forEach(r => {
     if (r[C['บิลขาย'] - 1] === billNo) o[String(r[C['SN'] - 1])] = r[C['บิลคืน'] - 1];
