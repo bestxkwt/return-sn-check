@@ -23,6 +23,7 @@ function doPost(e) {
   try {
     if (!p.pin || p.pin !== props().getProperty('PIN')) return out({ ok: false, error: 'PIN ไม่ถูกต้อง' });
     if (p.action === 'approve') return out(approve(p));
+    if (/^tf/.test(p.action || '')) return out(tfApi(p)); // PhTransfer.gs
     return out(lookup(p.bill));
   } catch (err) {
     return out({ ok: false, error: String(err && err.message || err) });
