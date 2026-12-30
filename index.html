@@ -214,7 +214,7 @@ async function approve(){
     if(!d.ok){$('apvMsg').innerHTML='<p class="hint" style="color:var(--bad);font-weight:600">ไม่สำเร็จ: '+esc(d.error||'')+'</p>';renderApv(B);return}
     $('supPin').value='';
     it.forEach(x=>{const a=S.api.items.find(y=>y.sn===x.sn);if(a)a.returned=d.returnNo});save();render();
-    $('apvMsg').innerHTML=`<div class="bill" style="background:var(--okbg)"><b>คืนสำเร็จ บิลคืน ${esc(d.returnNo)}</b><br>${d.count} บาน · ฿${Math.abs(d.total).toLocaleString()} · เงินเชื่อ<br>stock ZP: ${d.warn?'<b style="color:var(--bad)">'+esc(d.warn)+'</b>':'เข้าคิว ทำตอน 18:00'}<br><b>เหลืออีกขั้น:</b> ใส่ SN กลับในหน้าสินค้า stock ขาว: ${it.map(x=>esc(x.sn)).join(', ')}</div>`;
+    $('apvMsg').innerHTML=`<div class="bill" style="background:var(--okbg)"><b>คืนสำเร็จ บิลคืน ${esc(d.returnNo)}</b><br>${d.count} บาน · ฿${Math.abs(d.total).toLocaleString()} · เงินเชื่อ<br>stock ZP: ${d.warn?'<b style="color:var(--bad)">'+esc(d.warn)+'</b>':'เข้าคิว ทำตอน 18:00'}<br>${Array.isArray(d.snLeft)&&!d.snLeft.length?'ใส่ SN กลับใน stock ขาวแล้ว':'<b>เหลืออีกขั้น:</b> ใส่ SN กลับในหน้าสินค้า stock ขาว: '+(d.snLeft||it.map(x=>x.sn)).map(esc).join(', ')}</div>`;
   }catch(e){$('apvMsg').innerHTML='<p class="hint" style="color:var(--bad);font-weight:600">เชื่อมต่อไม่ได้ ('+esc(e.message||e)+') ห้ามกดซ้ำ ให้ดึงบิลใหม่ก่อนเพื่อเช็คว่าคืนไปแล้วหรือยัง</p>'}
 }
 function addScan(raw,src){
