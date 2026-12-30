@@ -41,20 +41,34 @@ const API='https://script.google.com/macros/s/AKfycbw9S-XIUBAjV6ujCd6h0u_WN4pf0C
 const app=document.getElementById('app'),z=n=>('0'+n).slice(-2),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const short=n=>n.replace(/^จอ /,'').replace(/^Battery /,'แบต ').replace(/ \(แท้ลอก ZP\)$/,'').replace(/ \(แท้ศูนย์ KP\)$/,' · KP'),sideOf=n=>/ KP\)$/.test(n)?'KP':'ZP',done=j=>j.rt?/แล้ว/.test(j.zp||''):/\d/.test(j.move||''),good=j=>done(j)&&!(j.check&&j.check.ok===false),sno=j=>j.rt&&j.check&&j.check.ok===false&&j.check.msg.split(' · ').every(m=>/^ยังไม่มี SN/.test(m)),verb=j=>j.rt?'คืน':'ส่ง',state=j=>!done(j)?'ยังไม่ครบ':!j.check||j.check.ok===null?verb(j)+'ครบ รอตรวจ':j.check.ok?verb(j)+'ครบ ตรวจแล้วตรง':sno(j)?'คืนแล้ว เหลือใส่ SN':'ตรวจแล้วไม่ตรง';
 const all=()=>[...D.jobs,...(D.rets||[]).map(j=>({...j,rt:1}))].sort((a,b)=>b.at-a.at);
-let D=null,pin='',tab='send',sd='ZP',view='',q='',kind='',open='',info=null,cart=[],hq='',hf='',hopen='',msg='',res=null,busy=false,rq='',rcart=[],rcode='',tick=false,ff='send';
+let D=null,pin='',tab='send',sd='ZP',view='',q='',kind='',open='',inf={},pumping=false,warm=true,cart=[],hq='',hf='',hopen='',msg='',res=null,busy=false,rq='',rcart=[],rcode='',tick=false,ff='send';
 async function call(fn,o,ok){
  busy=true;draw();
  try{let x;{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...o,action:fn,pin})});x=await r.json();if(!x.ok)throw new Error(x.error||'ทำไม่สำเร็จ')}
-  busy=false;ok(x)}
- catch(e){busy=false;msg=/fetch|JSON|Load|network/i.test(e.message)?'ติดต่อระบบไม่ได้ ลองใหม่อีกครั้ง':e.message;
-  if(fn==='tfOpen')open='';
+  busy=false;if(/^tf(Move|RtGo)$/.test(fn))inf={};ok(x)}
+ catch(e){busy=false;if(/^tf(Move|RtGo)$/.test(fn))inf={};msg=/fetch|JSON|Load|network/i.test(e.message)?'ติดต่อระบบไม่ได้ ลองใหม่อีกครั้ง':e.message;
   if(fn==='tfRtGo'){if(/PIN/.test(msg)){view='rcheck';return draw()}view='';if(D.rtLive){rcart=[];rcode='';tab='hist';msg+='\nเช็คในประวัติก่อนคืนซ้ำ ถ้ามีใบที่ยังไม่ครบให้กด "ทำต่อให้ครบ"';const m=msg;call('tfStart',{},x=>{D=x;msg=m});return}}
   if(fn==='tfMove'){view='';if(D.live){cart=[];tab='hist';msg+='\nเช็คในประวัติก่อนส่งซ้ำ ถ้ามีใบที่ยังไม่ครบให้กด "ทำต่อให้ครบ"';const m=msg;call('tfStart',{},x=>{D=x;msg=m});return}}}
  draw();
 }
 const left=i=>i.qty==null||i.qty===i.sns.length?`มี ${i.sns.length} ชิ้น`:i.qty<i.sns.length?`ของเหลือ ${i.qty} ชิ้น แต่มี SN เก่าค้างอยู่ รวม ${i.sns.length} ตัว`:`มี ${i.qty} ชิ้น ส่งได้เฉพาะ ${i.sns.length} ชิ้นที่มี SN`;
 const has=(p,s)=>cart.some(c=>c.pid===p&&c.sn===s);
-const list=()=>{const r=D.items.filter(i=>sideOf(i.name)===sd&&(!kind||(kind==='w'?/Watch/:kind==='b'?/^Battery/:sd==='KP'?/^จอ/:/^จอ iPhone/).test(i.name))&&short(i.name).toLowerCase().includes(q.trim().toLowerCase()));
+const seen=()=>D.items.filter(i=>sideOf(i.name)===sd&&(!kind||(kind==='w'?/Watch/:kind==='b'?/^Battery/:sd==='KP'?/^จอ/:/^จอ iPhone/).test(i.name))&&short(i.name).toLowerCase().includes(q.trim().toLowerCase()));
+const fresh=p=>inf[p]&&Date.now()-inf[p].t<3e5;
+// โหลดของในสต็อกล่วงหน้าทีละ 2 รุ่น รุ่นที่เพิ่งแตะได้คิวก่อน · ตอนยืนยันส่ง ระบบอ่านสดอีกรอบเสมอ
+async function pump(){
+ if(pumping||busy||!D||view||tab!=='send')return;
+ const p=open&&!fresh(open)?[open]:warm&&!document.hidden?[...seen(),...D.items.filter(i=>sideOf(i.name)===sd)].map(i=>i.pid).filter((x,i,a)=>!inf[x]&&a.indexOf(x)===i).slice(0,2):[];
+ if(!p.length)return;
+ pumping=true;let bad='';
+ try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'tfPeek',pids:p,pin})}),x=await r.json();if(!x.ok)throw new Error(x.error);for(const k in x.info)inf[k]={...x.info[k],t:Date.now()}}
+ catch(e){bad=/fetch|JSON|Load|network/i.test(e.message)?'ติดต่อระบบไม่ได้ ลองใหม่อีกครั้ง':e.message}
+ pumping=false;
+ if(bad){warm=false;if(p.length===1&&p[0]===open){open='';msg=bad;return draw()}}
+ const l=document.getElementById('l');if(l&&p.includes(open))l.innerHTML=list();
+ pump();
+}
+const list=()=>{const r=seen(),info=fresh(open)?inf[open]:null;
  return r.length?r.map(i=>{const n=cart.filter(c=>c.pid===i.pid).length,o=open===i.pid;
  return `<button class="row" data-a="open" data-v="${esc(i.pid)}" aria-expanded="${o}" ${busy?'disabled':''}><span>${esc(short(i.name))}</span><span style="display:flex;align-items:center;gap:12px">${n?`<b>เลือก ${n}</b>`:''}<i class="chev"></i></span></button>`+(o?`<div class="sns">${!info?'<p>กำลังดูของในสต็อก…</p>':!info.ph?'<p>รุ่นนี้ยังส่งไม่ได้ เพราะยังไม่มีใน POS PH</p>':!info.sns.length?`<p>${info.qty>0?'มี '+info.qty+' ชิ้น แต่ยังไม่ได้ใส่ SN ใน stock ขาว ต้องใส่ SN ก่อนถึงส่งได้':'ไม่มีของในสต็อก'}</p>`:`<p>${left(info)} แตะ SN ให้ตรงกับของในมือ</p>`+info.sns.map(s=>`<button class="sn" data-a="sn" data-v="${esc(s)}" aria-pressed="${has(i.pid,s)}">${esc(s)}</button>`).join('')}</div>`:'')}).join(''):'<p class="empty">ไม่พบรุ่นนี้</p>'};
 const dkey=t=>new Date(t).toDateString(),dname=t=>dkey(t)===dkey(Date.now())?'วันนี้':dkey(t)===dkey(Date.now()-864e5)?'เมื่อวาน':new Date(t).toLocaleDateString('th-TH',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
@@ -100,12 +114,12 @@ function draw(){
  else if(tab==='ret')h=head(1)+`<main>${note}<input id="rq" type="search" placeholder="ยิงหรือพิมพ์ SN ของที่ได้คืน" aria-label="ค้นหา SN ที่จะคืน" value="${esc(rq)}"><div id="rl">${rlist()}</div></main>${rcart.length?`<div class="bar"><button class="go" data-a="rcheck" ${busy?'disabled':''}>ตรวจรายการคืน ${rcart.length} ชิ้น</button></div>`:''}`;
  else if(tab==='flow')h=head(1)+`<main><div class="chips" style="margin:0 0 18px">${chip('ff','send',ff,'ขาส่ง')+chip('ff','ret',ff,'ขาคืน')}</div>${ff==='ret'?rflow():flow()}</main>`;
  else h=head(1)+`<main>${note}<input id="hq" type="search" placeholder="ค้นหา SN รุ่น หรือเลขบิล" aria-label="ค้นหาประวัติ" value="${esc(hq)}"><div class="chips">${chip('hf','',hf,'ทั้งหมด')+chip('hf','today',hf,'วันนี้')+chip('hf','week',hf,'7 วัน')+chip('hf','bad',hf,'ต้องดู'+(bad?' '+bad:''))}</div><div id="hl">${hist()}</div></main>`;
- app.innerHTML=h;scrollTo(0,y);
+ app.innerHTML=h;scrollTo(0,y);pump();
 }
 const go=v=>{view=v;msg='';draw();scrollTo(0,0)},moved=x=>{D.jobs=x.jobs;res=x;if(!x.dry)cart=[];open='';view='ok'};
 const act={in(){pin=document.getElementById('p').value;msg='';call('tfStart',{},x=>{D=x})},
  tab(v){tab=v;hq=hf='';msg='';draw();scrollTo(0,0);if(v==='hist'||v==='ret')call('tfStart',{},x=>{D=x})},kind(v){kind=v;draw()},sd(v){if(v===sd)return;if(cart.length)msg='ใบนี้เลือกของ '+sd+' ไว้แล้ว ส่งใบนี้ก่อน หรือเอาออกก่อน แล้วค่อยเลือกของ '+v;else{msg='';sd=v;kind=q=open=''}draw()},hf(v){hf=v;draw()},
- open(v){msg='';if(open===v){open='';return draw()}open=v;info=null;call('tfOpen',{pid:v},x=>{info=x})},
+ open(v){msg='';if(open===v){open='';return draw()}open=v;warm=true;draw()},
  sn(v){const i=D.items.find(x=>x.pid===open);if(has(open,v))cart=cart.filter(c=>!(c.pid===open&&c.sn===v));else if(cart.length>=20)msg='ส่งได้ครั้งละไม่เกิน 20 ชิ้น';else cart.push({pid:open,sn:v,name:i.name});draw()},
  check(){go('check')},back(){go('')},del(v){cart.splice(+v,1);cart.length?draw():go('')},
  yes(){const d=new Date();go('wait');call('tfMove',{code:'CP'+z(d.getDate())+z(d.getMonth()+1)+'-'+z(d.getHours())+z(d.getMinutes())+z(d.getSeconds()),picks:cart.map(c=>({pid:c.pid,sn:c.sn}))},moved)},
@@ -120,7 +134,7 @@ const act={in(){pin=document.getElementById('p').value;msg='';call('tfStart',{},
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!busy)act[b.dataset.a](b.dataset.v)});
 document.addEventListener('keydown',e=>{if(e.key!=='Enter'||busy)return;if(e.target.id==='p')act.in();if(e.target.id==='sp')act.ryes();if(e.target.id==='rq'){const k=rq.trim().toLowerCase(),m=(D.sent||[]).filter(i=>i.sn.toLowerCase()===k);if(m.length===1){rq='';if(!rhas(m[0].key))act.rsn(m[0].key);else draw();document.getElementById('rq').focus()}}});
 document.addEventListener('change',e=>{if(e.target.id==='tk')tick=e.target.checked});
-document.addEventListener('input',e=>{if(e.target.id==='rq'){rq=e.target.value;document.getElementById('rl').innerHTML=rlist()}if(e.target.id==='q'){q=e.target.value;document.getElementById('l').innerHTML=list()}if(e.target.id==='hq'){hq=e.target.value;document.getElementById('hl').innerHTML=hist()}});
+document.addEventListener('input',e=>{if(e.target.id==='rq'){rq=e.target.value;document.getElementById('rl').innerHTML=rlist()}if(e.target.id==='q'){q=e.target.value;document.getElementById('l').innerHTML=list();pump()}if(e.target.id==='hq'){hq=e.target.value;document.getElementById('hl').innerHTML=hist()}});
 draw();
 }
 </script></body></html>
