@@ -43,10 +43,20 @@ const app=document.getElementById('app'),z=n=>('0'+n).slice(-2),esc=s=>String(s?
 const short=n=>n.replace(/^จอ /,'').replace(/^Battery /,'แบต ').replace(/ \(แท้ลอก ZP\)$/,'').replace(/ \(แท้ศูนย์ KP\)$/,' · KP'),sideOf=n=>/ KP\)$/.test(n)?'KP':'ZP',done=j=>j.rt?/แล้ว/.test(j.zp||''):/\d/.test(j.move||''),good=j=>done(j)&&!(j.check&&j.check.ok===false),sno=j=>j.rt&&j.check&&j.check.ok===false&&j.check.msg.split(' · ').every(m=>/^ยังไม่มี SN/.test(m)),verb=j=>j.rt?'คืน':'ส่ง',state=j=>!done(j)?'ยังไม่ครบ':!j.check||j.check.ok===null?verb(j)+'ครบ รอตรวจ':j.check.ok?verb(j)+'ครบ ตรวจแล้วตรง':sno(j)?'คืนแล้ว เหลือใส่ SN':'ตรวจแล้วไม่ตรง';
 const all=()=>[...D.jobs,...(D.rets||[]).map(j=>({...j,rt:1}))].sort((a,b)=>b.at-a.at);
 let D=null,pin='',tab='send',sd='ZP',view='',q='',kind='',open='',inf={},pumping=false,warm=true,cart=[],hq='',hf='',hopen='',msg='',res=null,busy=false,rq='',rcart=[],rcode='',tick=false,ff='send';
+let epoch=0,syncing=false,synced=0;
+// สลับเมนูแล้วเปิดจากข้อมูลที่มีทันที ค่อยโหลดของใหม่เบื้องหลัง ไม่ล็อกปุ่ม
+async function sync(){
+ if(syncing||busy||Date.now()-synced<15e3)return;
+ syncing=true;const e=epoch;
+ try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action:'tfStart',pin})}),x=await r.json();
+  if(x.ok&&e===epoch){synced=Date.now();const same=JSON.stringify(D)===JSON.stringify(x);D=x;
+   if(!same){if(/^(q|hq|rq|sp)$/.test(document.activeElement?.id)){const a=document.getElementById('hl'),b=document.getElementById('rl');if(a)a.innerHTML=hist();if(b)b.innerHTML=rlist()}else if(!view)draw()}}}catch(_){}
+ syncing=false;
+}
 async function call(fn,o,ok){
- busy=true;draw();
+ busy=true;epoch++;draw();
  try{let x;{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({...o,action:fn,pin})});x=await r.json();if(!x.ok)throw new Error(x.error||'ทำไม่สำเร็จ')}
-  busy=false;if(/^tf(Move|RtGo)$/.test(fn))inf={};ok(x)}
+  busy=false;if(fn==='tfStart')synced=Date.now();if(/^tf(Move|RtGo)$/.test(fn))inf={};ok(x)}
  catch(e){busy=false;if(/^tf(Move|RtGo)$/.test(fn))inf={};msg=/fetch|JSON|Load|network/i.test(e.message)?'ติดต่อระบบไม่ได้ ลองใหม่อีกครั้ง':e.message;
   if(fn==='tfRtGo'){if(/PIN/.test(msg)){view='rcheck';return draw()}view='';if(D.rtLive){rcart=[];rcode='';tab='hist';msg+='\nเช็คในประวัติก่อนคืนซ้ำ ถ้ามีใบที่ยังไม่ครบให้กด "ทำต่อให้ครบ"';const m=msg;call('tfStart',{},x=>{D=x;msg=m});return}}
   if(fn==='tfMove'){view='';if(D.live){cart=[];tab='hist';msg+='\nเช็คในประวัติก่อนส่งซ้ำ ถ้ามีใบที่ยังไม่ครบให้กด "ทำต่อให้ครบ"';const m=msg;call('tfStart',{},x=>{D=x;msg=m});return}}}
@@ -120,7 +130,7 @@ function draw(){
 }
 const go=v=>{view=v;msg='';draw();scrollTo(0,0)},moved=x=>{D.jobs=x.jobs;res=x;if(!x.dry)cart=[];open='';view='ok'};
 const act={in(){pin=document.getElementById('p').value;msg='';call('tfStart',{},x=>{D=x})},
- tab(v){tab=v;hq=hf='';msg='';draw();scrollTo(0,0);if(v==='hist'||v==='ret')call('tfStart',{},x=>{D=x})},kind(v){kind=v;draw()},sd(v){if(v===sd)return;if(cart.length)msg='ใบนี้เลือกของ '+sd+' ไว้แล้ว ส่งใบนี้ก่อน หรือเอาออกก่อน แล้วค่อยเลือกของ '+v;else{msg='';sd=v;kind=q=open=''}draw()},hf(v){hf=v;draw()},
+ tab(v){tab=v;hq=hf='';msg='';draw();scrollTo(0,0);if(v==='hist'||v==='ret')sync()},kind(v){kind=v;draw()},sd(v){if(v===sd)return;if(cart.length)msg='ใบนี้เลือกของ '+sd+' ไว้แล้ว ส่งใบนี้ก่อน หรือเอาออกก่อน แล้วค่อยเลือกของ '+v;else{msg='';sd=v;kind=q=open=''}draw()},hf(v){hf=v;draw()},
  open(v){msg='';if(open===v){open='';return draw()}open=v;warm=true;draw()},
  sn(v){const i=D.items.find(x=>x.pid===open);if(has(open,v))cart=cart.filter(c=>!(c.pid===open&&c.sn===v));else if(cart.length>=20)msg='ส่งได้ครั้งละไม่เกิน 20 ชิ้น';else cart.push({pid:open,sn:v,name:i.name});draw()},
  check(){go('check')},back(){go('')},del(v){cart.splice(+v,1);cart.length?draw():go('')},
